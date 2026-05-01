@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Prism Environment Manager</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <style>
+        body { background-color: #f2f4f8; font-family: 'Open Sans', sans-serif; font-size: 0.9rem;}
+        .navbar { background-color: #1c2a38; }
+        .card { border-radius: 6px; border: none; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 24px;}
+        .stat-box { background: #fafafa; border: 1px solid #eaeaea; border-radius: 6px; padding: 15px; text-align: center; }
+        .stat-value { font-size: 1.25rem; font-weight: bold; color: #1c2a38; }
+        .clickable-row { cursor: pointer; transition: background 0.2s; }
+        .clickable-row:hover { background-color: #f1f7fd; }
+        .snapshot-container { background: #fdfdfd; border-left: 4px solid #1f8eed; padding: 15px; }
+        .sort-icon { cursor: pointer; color: #aaa; margin-left: 5px; }
+    </style>
+</head>
+<body>
+<nav class="navbar navbar-expand-lg navbar-dark px-4 shadow-sm mb-4">
+    <a class="navbar-brand fw-bold" href="#">Prism Environment Manager</a>
+    <div class="ms-auto d-flex">
+        <button class="btn btn-outline-light me-2" onclick="showTab('dashboard')">Dashboard</button>
+        <button class="btn btn-outline-light" onclick="showTab('settings')"><i class="fas fa-cog"></i> Settings</button>
+    </div>
+</nav>
+
+<div class="container-fluid px-5">
+    
+    <div id="view-dashboard">
+        <div class="row mb-4">
+            <div class="col-md-4">
+                <div class="card p-3 h-100">
+                    <h6 class="fw-bold mb-3">Select Registered Cluster</h6>
+                    <select id="cluster-select" class="form-select mb-2" onchange="loadClusterStats()">
+                        <option value="">-- Choose a Cluster --</option>
+                    </select>
+                    <button class="btn btn-outline-danger w-100 mt-auto" id="btn-unregister" onclick="unregisterCluster()" disabled>Unregister Cluster</button>
+                </div>
+            </div>
+            <div class="col-md-8">
+                <div class="card p-3 h-100">
+                    <h6 class="fw-bold mb-3">Register New Cluster</h6>
+                    <div class="row g-2">
+                        <div class="col-md-4"><input type="text" id="reg-ip" class="form-control" placeholder="IP Address"></div>
+                        <div class="col-md-3"><input type="text" id="reg-user" class="form-control" placeholder="admin"></div>
+                        <div class="col-md-3"><input type="password" id="reg-pass" class="form-control" placeholder="Password"></div>
+                        <div class="col-md-2"><button class="btn btn-primary w-100" onclick="registerCluster()">Register</button></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="cluster-stats" class="row mb-4 d-none">
+            <div class="col"><div class="stat-box"><div>Nodes</div><div class="stat-value" id="stat-nodes">-</div></div></div>
+            <div class="col"><div class="stat-box"><div>CPU Usage</div><div class="stat-value" id="stat-cpu">-</div></div></div>
+            <div class="col"><div class="stat-box"><div>Mem Usage</div><div class="stat-value" id="stat-mem">-</div></div></div>
+            <div class="col"><div class="stat-box"><div>Storage Usage</div><div class="stat-value" id="stat-storage">-</div></div></div>
+            <div class="col"><div class="stat-box"><div>Hardware</div><div class="stat-value fs-6 mt-1" id="stat-hw">-</div></div></div>
+        </div>
+
+        <div id="pd-section" class="card p-4 d-none">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h5 class="fw-bold m-0">Protection Domains (Auto-Synced)</h5>
+                <input type="text" id="pd-search" class="form-control w-25" placeholder="Search by name..." onkeyup="renderPDTable()">
+            </div>
+            
+            <table class="table border">
+                <thead class="table-light">
+                    <tr>
+                        <th onclick="sortPD('name')">Name <i class="fas fa-sort sort-icon"></i></th>
+                        <th onclick="sortPD('size_bytes')">Reclaimable Size <i class="fas fa-sort sort-icon"></i></th>
+                        <th onclick="sortPD('created_time')">Oldest Snapshot Time <i class="fas fa-sort sort-icon"></i></th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody id="pd-tbody"></tbody>
+            </table>
+            
+            <div class="d-flex justify-content-between align-items-center mt-2">
+                <small class="text-muted" id="page-info"></small>
+                <div>
+                    <button class="btn btn-sm btn-outline-secondary" onclick="changePage(-1)">Previous</button>
+                    <button class="btn btn-sm btn-outline-secondary" onclick="changePage(1)">Next</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="view-settings" class="d-none">
+        <div class="card p-4 w-50 mx-auto">
+            <h5 class="fw-bold mb-3"><i class="fas fa-cog"></i> Global Settings</h5>
+            <label class="form-label">Auto-Sync Interval (Minutes)</label>
+            <div class="input-group mb-3">
+                <input type="number" id="sync-interval" class="form-control" value="30" min="5">
+                <button class="btn btn-primary" onclick="saveSettings()">Save</button>
+            </div>
+            <small class="text-muted">Dictates how often the background service pulls new Protection Domain data from all registered clusters.</small>
+        </div>
+    </div>
+</div>
+
+<script>
+    let clusters = [];
+    let pdData = [];
+    let currentCid = null;
+    
+    // Pagination & Sorting State
+    let currentPage = 1;
+    let rowsPerPage = 50;
+    let sortCol = 'name';
+    let sortAsc = true;
+
+    // Formatting
+    const formatBytes = b => { if(!b) return '0 GiB'; const k = 1024, i = Math.floor(Math.log(b)/Math.log(k)); return parseFloat((b/Math.pow(k,i)).toFixed(2)) + ' ' + ['Bytes','KiB','MiB','GiB','TiB'][i]; }
+    const formatTime = u => { if(!u) return 'N/A'; return new Date(u/1000).toLocaleString(); }
+
+    document.addEventListener("DOMContentLoaded", () => {
+        loadClusters();
+        loadSettings();
+    });
+
+    function showTab(tab) {
+        document.getElementById('view-dashboard').classList.toggle('d-none', tab !== 'dashboard');
+        document.getElementById('view-settings').classList.toggle('d-none', tab !== 'settings');
+    }
+
+    // --- Settings ---
+    async function loadSettings() {
+        let res = await fetch('/api/settings');
+        let data = await res.json();
+        if(data.sync_interval) document.getElementById('sync-interval').value = data.sync_interval;
+    }
+    async function saveSettings() {
+        let val = document.getElementById('sync-interval').value;
+        await fetch('/api/settings', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({sync_interval: val}) });
+        alert('Settings saved and background task updated.');
+    }
+
+    // --- Clusters ---
+    async function registerCluster() {
+        let payload = {
+            ip: document.getElementById('reg-ip').value,
+            username: document.getElementById('reg-user').value,
+            password: document.getElementById('reg-pass').value
+        };
+        let res = await fetch('/api/clusters', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload) });
+        if(res.ok) { alert("Registered successfully!"); loadClusters(); }
+        else alert(await res.text());
+    }
+
+    async function loadClusters() {
+        let res = await fetch('/api/clusters');
+        clusters = await res.json();
+        let sel = document.getElementById('cluster-select');
+        sel.innerHTML = '<option value="">-- Choose a Cluster --</option>';
+        clusters.forEach(c => sel.innerHTML += `<option value="${c.id}">${c.name} (${c.ip})</option>`);
+    }
+
+    function loadClusterStats() {
+        currentCid = document.getElementById('cluster-select').value;
+        if(!currentCid) {
+            document.getElementById('cluster-stats').classList.add('d-none');
+            document.getElementById('pd-section').classList.add('d-none');
+            document.getElementById('btn-unregister').disabled = true;
+            return;
+        }
+        
+        let c = clusters.find(x => x.id == currentCid);
+        document.getElementById('btn-unregister').disabled = false;
+        document.getElementById('cluster-stats').classList.remove('d-none');
+        document.getElementById('pd-section').classList.remove('d-none');
+        
+        document.getElementById('stat-nodes').innerText = c.num_nodes;
+        document.getElementById('stat-cpu').innerText = (c.cpu_usage_ppm / 10000).toFixed(2) + '%';
+        document.getElementById('stat-mem').innerText = formatBytes(c.memory_usage);
+        document.getElementById('stat-storage').innerText = `${formatBytes(c.storage_usage)} / ${formatBytes(c.storage_capacity)}`;
+        document.getElementById('stat-hw').innerText = c.hardware_summary;
+        
+        loadPDs();
+    }
+
+    async function unregisterCluster() {
+        if(!confirm('Unregister cluster? This deletes all associated Protection Domain history from the database.')) return;
+        await fetch(`/api/clusters/${currentCid}`, {method: 'DELETE'});
+        location.reload();
+    }
+
+    // --- Protection Domains (Table, Sort, Paginate) ---
+    async function loadPDs() {
+        let res = await fetch(`/api/clusters/${currentCid}/pds`);
+        pdData = await res.json();
+        currentPage = 1;
+        renderPDTable();
+    }
+
+    function sortPD(col) {
+        sortAsc = (sortCol === col) ? !sortAsc : true;
+        sortCol = col;
+        renderPDTable();
+    }
+
+    function changePage(delta) {
+        currentPage += delta;
+        renderPDTable();
+    }
+
+    function renderPDTable() {
+        let q = document.getElementById('pd-search').value.toLowerCase();
+        let filtered = pdData.filter(p => p.name.toLowerCase().includes(q));
+        
+        // Sort
+        filtered.sort((a, b) => {
+            let valA = a[sortCol], valB = b[sortCol];
+            if(typeof valA === 'string') valA = valA.toLowerCase();
+            if(typeof valB === 'string') valB = valB.toLowerCase();
+            if(valA < valB) return sortAsc ? -1 : 1;
+            if(valA > valB) return sortAsc ? 1 : -1;
+            return 0;
+        });
+
+        // Paginate
+        let maxPage = Math.ceil(filtered.length / rowsPerPage) || 1;
+        if(currentPage < 1) currentPage = 1;
+        if(currentPage > maxPage) currentPage = maxPage;
+        
+        let start = (currentPage - 1) * rowsPerPage;
+        let pagedData = filtered.slice(start, start + rowsPerPage);
+        
+        document.getElementById('page-info').innerText = `Showing ${start + 1} to ${start + pagedData.length} of ${filtered.length} entries`;
+
+        let tbody = document.getElementById('pd-tbody');
+        tbody.innerHTML = '';
+        
+        pagedData.forEach(p => {
+            tbody.innerHTML += `
+                <tr class="clickable-row fw-bold text-dark" onclick="toggleSnapshots('${p.name}')">
+                    <td><i class="fas fa-shield-alt text-primary me-2"></i> ${p.name}</td>
+                    <td>${formatBytes(p.size_bytes)}</td>
+                    <td>${formatTime(p.created_time)}</td>
+                    <td><span class="badge bg-success">Active</span></td>
+                </tr>
+                <tr id="row-${p.name}" class="d-none">
+                    <td colspan="4" class="p-0 border-0">
+                        <div class="snapshot-container m-2" id="snaps-${p.name}">
+                            <div class="text-center text-muted"><i class="fas fa-spinner fa-spin"></i> Loading snapshots...</div>
+                        </div>
+                    </td>
+                </tr>
+            `;
+        });
+    }
+
+    // --- Snapshots (Accordion Logic) ---
+    async function toggleSnapshots(pdName) {
+        let detailRow = document.getElementById(`row-${pdName}`);
+        if(!detailRow.classList.contains('d-none')) {
+            detailRow.classList.add('d-none'); // Collapse
+            return;
+        }
+        
+        // Hide all other open accordions
+        document.querySelectorAll('[id^="row-"]').forEach(r => r.classList.add('d-none'));
+        
+        // Open target
+        detailRow.classList.remove('d-none');
+        let container = document.getElementById(`snaps-${pdName}`);
+        
+        // Fetch snapshot data live
+        let res = await fetch(`/api/clusters/${currentCid}/pds/${pdName}/snapshots`);
+        let snaps = await res.json();
+        
+        let html = `
+            <div class="d-flex justify-content-between mb-2">
+                <strong class="text-primary">Snapshots for ${pdName}</strong>
+                <div class="input-group w-50">
+                    <input type="text" id="desc-new-${pdName}" class="form-control form-control-sm" placeholder="Description for new snapshot...">
+                    <button class="btn btn-sm btn-primary" onclick="createSnap('${pdName}')">Take Snapshot</button>
+                </div>
+            </div>
+            <table class="table table-sm table-hover mb-0 bg-white">
+                <thead><tr><th>ID</th><th>Create Time</th><th>Expiry</th><th>Size</th><th>Custom Description</th><th>Action</th></tr></thead>
+                <tbody>
+        `;
+        
+        if(snaps.length === 0) html += `<tr><td colspan="6" class="text-center text-muted">No snapshots found.</td></tr>`;
+        
+        snaps.forEach(s => {
+            html += `<tr>
+                <td>${s.snapshot_id}</td>
+                <td>${formatTime(s.create_time)}</td>
+                <td>${formatTime(s.expiry_time)}</td>
+                <td>${formatBytes(s.reclaimable_space)}</td>
+                <td>
+                    <div class="input-group input-group-sm">
+                        <input type="text" class="form-control" id="desc-${s.snapshot_id}" value="${s.description}">
+                        <button class="btn btn-outline-secondary" onclick="saveDesc('${s.snapshot_id}')"><i class="fas fa-save"></i></button>
+                    </div>
+                </td>
+                <td><button class="btn btn-sm btn-outline-danger" onclick="deleteSnap('${pdName}', '${s.snapshot_id}')"><i class="fas fa-trash"></i></button></td>
+            </tr>`;
+        });
+        
+        container.innerHTML = html + "</tbody></table>";
+    }
+
+    async function createSnap(pdName) {
+        let desc = document.getElementById(`desc-new-${pdName}`).value;
+        await fetch(`/api/clusters/${currentCid}/pds/${pdName}/snapshots`, {
+            method: 'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({description: desc})
+        });
+        toggleSnapshots(pdName); // refresh row
+    }
+
+    async function saveDesc(id) {
+        let desc = document.getElementById(`desc-${id}`).value;
+        await fetch(`/api/snapshots/${id}/description`, {
+            method: 'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({description: desc})
+        });
+    }
+
+    async function deleteSnap(pdName, id) {
+        if(!confirm('Permanently delete snapshot?')) return;
+        await fetch(`/api/clusters/${currentCid}/snapshots/${id}`, {method: 'DELETE'});
+        toggleSnapshots(pdName); // refresh row
+    }
+</script>
+</body>
+</html>

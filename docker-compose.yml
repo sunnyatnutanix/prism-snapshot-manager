@@ -1,0 +1,9 @@
+services:
+  prism-manager:
+    build: .
+    container_name: nutanix_pd_manager
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped

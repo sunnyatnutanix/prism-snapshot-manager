@@ -1,0 +1,11 @@
+# Ignore database and data files
+data/
+*.db
+*.sqlite3
+
+# Ignore Python cache
+__pycache__/
+*.pyc
+
+# Ignore environment variables if you ever add them
+.env
